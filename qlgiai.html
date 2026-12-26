@@ -1209,6 +1209,12 @@
         match: m,
         winner: (m && m.winner) ? m.winner : null,
         winReason: (m && m.winReason) ? m.winReason : (m && m.method ? m.method : ''),
+        isTeamKumite: !!(c && c.discipline !== 'kata' && c.kumiteFormat === 'team'),
+        teamSize: (c && Number(c.teamSize) === 3) ? 3 : 5,
+        teamBouts: (c && c.kumiteFormat === 'team' && m) ? (ensureTeamMatchData(c, m) || []) : [],
+        activeTeamBoutIdx: (c && c.kumiteFormat === 'team' && m) ? (m.activeTeamBoutIdx || 0) : 0,
+        teamExtraBout: (c && c.kumiteFormat === 'team' && m) ? (m.extraBout || null) : null,
+        teamOutcome: (c && c.kumiteFormat === 'team' && m) ? computeTeamOutcome(c, m) : null,
         kumiteFlashSide: state.kumiteFlashSide || null,
         kumiteFlashReason: state.kumiteFlashReason || '',
         timerRemainingMs: state.timer.remainingMs,
@@ -1367,6 +1373,17 @@
                   </div>
                 </div>
                 <div class="space-y-3 w-full">
+                  \${p.isTeamKumite && Array.isArray(p.teamBouts) && p.teamBouts.length ? (()=>{
+                    const to=p.teamOutcome||{akaWins:0,aoWins:0,akaPoints:0,aoPoints:0};
+                    const tiles=p.teamBouts.map((b,i)=>{
+                      const act=i===p.activeTeamBoutIdx;
+                      const bg=b.winner==='aka'?'bg-red-600 border-red-400':b.winner==='ao'?'bg-blue-600 border-blue-400':'bg-slate-800/90 border-slate-600 text-slate-300';
+                      const ring=act?' ring-2 ring-yellow-300':'';
+                      return '<div class="px-2 py-1.5 rounded-xl border text-center '+bg+ring+'"><div class="text-[10px] font-bold opacity-85">L'+(i+1)+'</div><div class="mono text-xs font-black">'+(b.winner?(b.aoScore+'-'+b.akaScore):(act?'ĐANG ĐẤU':'—'))+'</div></div>';
+                    }).join('');
+                    const extraHtml=p.teamExtraBout?'<div class="px-2 py-1.5 rounded-xl border text-center '+(p.teamExtraBout.winner==='aka'?'bg-red-600 border-red-400':p.teamExtraBout.winner==='ao'?'bg-blue-600 border-blue-400':'bg-amber-600 border-amber-300')+'"><div class="text-[10px] font-bold">PHỤ</div><div class="mono text-xs font-black">'+(p.teamExtraBout.winner?(p.teamExtraBout.aoScore+'-'+p.teamExtraBout.akaScore):'…')+'</div></div>':'';
+                    return '<div class="bg-slate-950/75 border border-slate-700 rounded-2xl p-2 flex items-center gap-2"><div class="text-[11px] font-black text-amber-300 whitespace-nowrap px-1.5">ĐĐ '+p.teamSize+'VĐV<div class="text-[10px] text-slate-300 font-bold">AO '+to.aoWins+'-'+to.akaWins+' AKA ('+to.aoPoints+'-'+to.akaPoints+'đ)</div></div><div class="flex-1 grid gap-1.5" style="grid-template-columns:repeat('+(p.teamBouts.length+(p.teamExtraBout?1:0))+',minmax(0,1fr))">'+tiles+extraHtml+'</div></div>';
+                  })() : ''}
                   \${kWinBanner}
                   <div class="flex items-center justify-between gap-4 w-full">
                     <div class="flex gap-2 flex-nowrap">\${['1C','2C','3C','HC','H'].map((k,i)=>'<div class="rounded-xl border-2 flex items-center justify-center font-black '+pen(m.aoPenalties||[],k)+'" style="width:clamp(54px,5.4vw,88px);height:clamp(42px,4.2vw,62px);font-size:clamp(1rem,1.4vw,1.45rem)">'+(i<3?'C':k)+'</div>').join('')}</div>
@@ -2166,6 +2183,48 @@
       const m = getActiveMatch();
       if (!cat || !m) return;
       stopTimer();
+      if (cat.kumiteFormat === 'team') {
+        ensureTeamMatchData(cat, m);
+        syncLiveScoreToCurrentTeamBout(cat, m);
+        const isExtra = m.activeTeamBoutIdx === m.teamBouts.length;
+        const boutObj = isExtra ? (m.extraBout || (m.extraBout = makeEmptyTeamBout(m.teamBouts.length))) : m.teamBouts[m.activeTeamBoutIdx];
+        boutObj.winner = side;
+        boutObj.reason = reason;
+        closeModal();
+        const outcome = computeTeamOutcome(cat, m);
+        if (outcome && outcome.winner) {
+          state.kumiteFlashSide = outcome.winner;
+          state.kumiteFlashReason = outcome.reason;
+          saveStateToStorage();
+          render();
+          broadcastLiveDisplay();
+          openTeamWinnerModal(cat, m, outcome);
+          return;
+        }
+        if (outcome && outcome.needsExtraBout) {
+          m.extraBout = makeEmptyTeamBout(m.teamBouts.length);
+          m.activeTeamBoutIdx = m.teamBouts.length;
+          m.akaScore = 0; m.aoScore = 0; m.akaIppon = 0; m.aoIppon = 0; m.akaWaza = 0; m.aoWaza = 0;
+          m.akaSenshu = false; m.aoSenshu = false; m.akaPenalties = []; m.aoPenalties = [];
+          state.timer.remainingMs = (cat.defaultDurationSec || state.timer.durationSec || 120) * 1000;
+          state.kumiteFlashSide = null; state.kumiteFlashReason = '';
+          saveStateToStorage();
+          render();
+          broadcastLiveDisplay();
+          showToast('Hòa cả lượt thắng lẫn tổng điểm! Đã mở Lượt phụ quyết định (Đ.12.5.3).', 'warning');
+          return;
+        }
+        const nextIdx = m.teamBouts.findIndex(b => !b.winner);
+        if (nextIdx >= 0) {
+          selectTeamBout(nextIdx);
+          showToast(`Đã lưu Lượt ${isExtra ? 'phụ' : (boutObj.index + 1)} (${side.toUpperCase()} thắng). Chuyển sang Lượt ${nextIdx + 1}!`, 'success');
+        } else {
+          saveStateToStorage();
+          render();
+          broadcastLiveDisplay();
+        }
+        return;
+      }
       state.kumiteFlashSide = null;
       state.kumiteFlashReason = '';
       advanceWinnerInBracket(cat, m, side, reason);
@@ -2365,6 +2424,204 @@
       const cat = t.categories.find(c => c.id === catId);
       if (!cat) return;
       setCategoryDiscipline(catId, cat.discipline === 'kata' ? 'kumite' : 'kata');
+    }
+
+    function toggleKumiteFormat(catId) {
+      const t = getActiveTournament();
+      if (!t) return;
+      const cat = t.categories.find(c => c.id === catId);
+      if (!cat || cat.discipline === 'kata') return;
+      cat.kumiteFormat = cat.kumiteFormat === 'team' ? 'individual' : 'team';
+      if (cat.kumiteFormat === 'team' && !cat.teamSize) cat.teamSize = 5;
+      saveStateToStorage();
+      render();
+      broadcastLiveDisplay();
+      showToast(cat.kumiteFormat === 'team' ? `Đã bật chế độ ĐỒNG ĐỘI (ĐĐ · ${cat.teamSize || 5} VĐV)` : 'Đã chuyển về chế độ CÁ NHÂN (CN)', 'info');
+    }
+
+    function setCategoryTeamSize(catId, size) {
+      const t = getActiveTournament();
+      if (!t) return;
+      const cat = t.categories.find(c => c.id === catId);
+      if (!cat) return;
+      const newSize = Number(size) === 3 ? 3 : 5;
+      cat.teamSize = newSize;
+      const m = getActiveMatch();
+      if (m && cat.kumiteFormat === 'team') {
+        ensureTeamMatchData(cat, m, true);
+      }
+      saveStateToStorage();
+      render();
+      broadcastLiveDisplay();
+      showToast(`Đã chuyển thể thức Đồng đội sang ${newSize} VĐV`, 'info');
+    }
+
+    function makeEmptyTeamBout(idx) {
+      return {
+        index: idx,
+        akaScore: 0, aoScore: 0,
+        akaIppon: 0, aoIppon: 0,
+        akaWaza: 0, aoWaza: 0,
+        akaSenshu: false, aoSenshu: false,
+        akaPenalties: [], aoPenalties: [],
+        winner: null, reason: ''
+      };
+    }
+
+    function ensureTeamMatchData(cat, m, resize = false) {
+      if (!cat || !m || cat.kumiteFormat !== 'team') return null;
+      const size = Number(cat.teamSize) === 3 ? 3 : 5;
+      if (!Array.isArray(m.teamBouts) || (resize && m.teamBouts.length !== size) || m.teamBouts.length !== size) {
+        const prev = Array.isArray(m.teamBouts) ? m.teamBouts : [];
+        m.teamBouts = Array.from({ length: size }, (_, i) => prev[i] ? { ...prev[i], index: i } : makeEmptyTeamBout(i));
+      }
+      if (typeof m.activeTeamBoutIdx !== 'number' || m.activeTeamBoutIdx < 0 || (m.activeTeamBoutIdx > size)) {
+        const firstOpen = m.teamBouts.findIndex(b => !b.winner);
+        m.activeTeamBoutIdx = firstOpen >= 0 ? firstOpen : 0;
+      }
+      return m.teamBouts;
+    }
+
+    function computeTeamOutcome(cat, m) {
+      if (!cat || !m || cat.kumiteFormat !== 'team') return null;
+      const bouts = ensureTeamMatchData(cat, m);
+      const size = bouts.length;
+      const neededToClinch = Math.floor(size / 2) + 1;
+      let akaWins = 0, aoWins = 0, akaPoints = 0, aoPoints = 0, played = 0;
+      bouts.forEach(b => {
+        if (b.winner) {
+          played++;
+          if (b.winner === 'aka') akaWins++;
+          else if (b.winner === 'ao') aoWins++;
+          akaPoints += Number(b.akaScore || 0);
+          aoPoints += Number(b.aoScore || 0);
+        }
+      });
+      const base = { size, neededToClinch, played, akaWins, aoWins, akaPoints, aoPoints, extraBout: m.extraBout || null, winner: null, reason: '', earlyClinch: false, needsExtraBout: false };
+      if (akaWins >= neededToClinch) {
+        return { ...base, winner: 'aka', earlyClinch: played < size, reason: `Thắng đồng đội ${akaWins}-${aoWins} lượt (${akaPoints}-${aoPoints}đ · Đ.12.5)` };
+      }
+      if (aoWins >= neededToClinch) {
+        return { ...base, winner: 'ao', earlyClinch: played < size, reason: `Thắng đồng đội ${aoWins}-${akaWins} lượt (${aoPoints}-${akaPoints}đ · Đ.12.5)` };
+      }
+      if (played >= size) {
+        if (akaWins !== aoWins) {
+          const w = akaWins > aoWins ? 'aka' : 'ao';
+          return { ...base, winner: w, reason: `Hơn số lượt thắng ${akaWins}-${aoWins} (Đ.12.5.1)` };
+        }
+        if (akaPoints !== aoPoints) {
+          const w = akaPoints > aoPoints ? 'aka' : 'ao';
+          return { ...base, winner: w, reason: `Bằng lượt thắng (${akaWins}-${aoWins}), hơn tổng điểm ${akaPoints}-${aoPoints} (Đ.12.5.2)` };
+        }
+        if (m.extraBout && m.extraBout.winner) {
+          const ew = m.extraBout.winner;
+          return { ...base, winner: ew, reason: `Thắng Lượt phụ quyết định (${m.extraBout.akaScore}-${m.extraBout.aoScore} · Đ.12.5.3)` };
+        }
+        return { ...base, needsExtraBout: true, reason: `Hòa cả lượt thắng (${akaWins}-${aoWins}) lẫn tổng điểm (${akaPoints}-${aoPoints}) — Cần Lượt phụ (Đ.12.5.3)` };
+      }
+      return base;
+    }
+
+    function syncLiveScoreToCurrentTeamBout(cat, m) {
+      if (!cat || !m || cat.kumiteFormat !== 'team') return;
+      ensureTeamMatchData(cat, m);
+      const isExtra = m.activeTeamBoutIdx === m.teamBouts.length;
+      const target = isExtra ? (m.extraBout || (m.extraBout = makeEmptyTeamBout(m.teamBouts.length))) : m.teamBouts[m.activeTeamBoutIdx];
+      if (!target) return;
+      target.akaScore = m.akaScore; target.aoScore = m.aoScore;
+      target.akaIppon = m.akaIppon; target.aoIppon = m.aoIppon;
+      target.akaWaza = m.akaWaza; target.aoWaza = m.aoWaza;
+      target.akaSenshu = !!m.akaSenshu; target.aoSenshu = !!m.aoSenshu;
+      target.akaPenalties = [...(m.akaPenalties || [])];
+      target.aoPenalties = [...(m.aoPenalties || [])];
+    }
+
+    function selectTeamBout(boutIdx) {
+      const cat = getActiveCategory();
+      const m = getActiveMatch();
+      if (!cat || !m || cat.kumiteFormat !== 'team') return;
+      ensureTeamMatchData(cat, m);
+      syncLiveScoreToCurrentTeamBout(cat, m);
+      const isExtra = boutIdx === m.teamBouts.length;
+      if (isExtra && !m.extraBout) m.extraBout = makeEmptyTeamBout(m.teamBouts.length);
+      m.activeTeamBoutIdx = boutIdx;
+      const srcBout = isExtra ? m.extraBout : m.teamBouts[boutIdx];
+      if (srcBout) {
+        m.akaScore = srcBout.akaScore || 0; m.aoScore = srcBout.aoScore || 0;
+        m.akaIppon = srcBout.akaIppon || 0; m.aoIppon = srcBout.aoIppon || 0;
+        m.akaWaza = srcBout.akaWaza || 0; m.aoWaza = srcBout.aoWaza || 0;
+        m.akaSenshu = !!srcBout.akaSenshu; m.aoSenshu = !!srcBout.aoSenshu;
+        m.akaPenalties = [...(srcBout.akaPenalties || [])];
+        m.aoPenalties = [...(srcBout.aoPenalties || [])];
+      }
+      stopTimer();
+      state.timer.remainingMs = (cat.defaultDurationSec || state.timer.durationSec || 120) * 1000;
+      state.timer.warn15Played = false;
+      state.timer.warn0Played = false;
+      state.kumiteFlashSide = null;
+      state.kumiteFlashReason = '';
+      saveStateToStorage();
+      render();
+      broadcastLiveDisplay();
+    }
+
+    function openTeamWinnerModal(cat, m, outcome) {
+      const root = document.getElementById('modal-root');
+      if (!root || !outcome || !outcome.winner) return;
+      root.classList.remove('hidden');
+      const isAka = outcome.winner === 'aka';
+      const wName = (isAka ? m.aka : m.ao)?.name || (isAka ? 'Đội AKA (Đỏ)' : 'Đội AO (Xanh)');
+      const bgCls = isAka ? 'bg-red-600' : 'bg-blue-600';
+      const ringCls = isAka ? 'border-red-400' : 'border-blue-400';
+      const safeReason = esc(outcome.reason).replace(/'/g, '');
+      const boutTiles = (m.teamBouts || []).map((b, i) => `
+        <div class="p-2 rounded-xl text-center text-white font-black text-xs ${b.winner === 'aka' ? 'bg-red-600' : b.winner === 'ao' ? 'bg-blue-600' : 'bg-slate-700 text-slate-300'}">
+          <div class="text-[10px] opacity-80">Lượt ${i + 1}</div>
+          <div>${b.winner ? `${b.aoScore}-${b.akaScore}` : '—'}</div>
+        </div>
+      `).join('');
+
+      root.innerHTML = `
+        <div class="bg-slate-900 rounded-3xl max-w-lg w-full shadow-2xl overflow-hidden border-4 ${ringCls} win-flash">
+          <div class="${bgCls} px-6 py-5 text-white text-center space-y-1">
+            <div class="text-xs font-black uppercase tracking-widest opacity-90">${outcome.earlyClinch ? 'KẾT THÚC SỚM — ĐỒNG ĐỘI (WKF 2026 Đ.12.5)' : 'KẾT QUẢ CHUNG CUỘC — ĐỒNG ĐỘI (WKF 2026 Đ.12.5)'}</div>
+            <div class="text-3xl font-black tracking-tight">${isAka ? 'ĐỘI AKA (ĐỎ) THẮNG' : 'ĐỘI AO (XANH) THẮNG'}</div>
+            <div class="text-lg font-extrabold truncate">${esc(wName)}</div>
+          </div>
+          <div class="p-6 text-white space-y-4">
+            <div class="bg-slate-800 rounded-2xl p-3.5 text-center space-y-1">
+              <div class="text-xs font-bold text-amber-400">${esc(outcome.reason)}</div>
+              <div class="mono text-2xl font-black">Lượt thắng: AO ${outcome.aoWins} — ${outcome.akaWins} AKA</div>
+              <div class="text-xs text-slate-300">Tổng điểm: AO ${outcome.aoPoints} — ${outcome.akaPoints} AKA</div>
+            </div>
+            <div class="grid gap-1.5" style="grid-template-columns:repeat(${(m.teamBouts || []).length},minmax(0,1fr))">${boutTiles}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button onclick="confirmTeamWinner('${outcome.winner}','${safeReason}')" class="py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-black text-sm shadow transition">Xác nhận đội thắng &amp; Vào vòng sau</button>
+              <button onclick="closeModal()" class="py-3.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-sm transition">Đóng để xem/chỉnh lại lượt</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function confirmTeamWinner(side, reason) {
+      const cat = getActiveCategory();
+      const m = getActiveMatch();
+      if (!cat || !m) return;
+      stopTimer();
+      const outcome = computeTeamOutcome(cat, m);
+      if (outcome) {
+        m.akaScore = outcome.akaWins;
+        m.aoScore = outcome.aoWins;
+      }
+      state.kumiteFlashSide = null;
+      state.kumiteFlashReason = '';
+      advanceWinnerInBracket(cat, m, side, reason);
+      saveStateToStorage();
+      closeModal();
+      const wName = (side === 'aka' ? m.aka : m.ao)?.name || side.toUpperCase();
+      showToast(`Đã xác nhận đội thắng: ${wName} (${reason})!`, 'success');
+      render();
+      broadcastLiveDisplay();
     }
 
     let _schedDraft = [];
@@ -3135,6 +3392,12 @@
                 <button onclick="setTimerDuration(180)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold ${state.timer.durationSec===180?'ring-2 ring-emerald-400':''}">3:00 (Senior)</button>
                 <button onclick="playWarning15sBuzzer()" class="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold" title="Nghe thử chuông báo 15s">🔔 15s</button>
                 <button onclick="playTimeUpBuzzer()" class="px-2.5 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40 text-xs font-bold" title="Nghe thử chuông hết giờ 0s">🔔 0s</button>
+                ${cat.kumiteFormat === 'team' ? `
+                  <div class="inline-flex items-center rounded-lg overflow-hidden border border-amber-400/70 bg-slate-800 ml-1">
+                    <button type="button" onclick="setCategoryTeamSize('${cat.id}', 5)" class="px-2.5 py-1.5 text-xs font-black transition ${Number(cat.teamSize||5)===5 ? 'bg-amber-400 text-slate-950' : 'text-amber-300 hover:bg-slate-700'}">5 VĐV</button>
+                    <button type="button" onclick="setCategoryTeamSize('${cat.id}', 3)" class="px-2.5 py-1.5 text-xs font-black transition ${Number(cat.teamSize||5)===3 ? 'bg-amber-400 text-slate-950' : 'text-amber-300 hover:bg-slate-700'}">3 VĐV</button>
+                  </div>
+                ` : ''}
               </div>
             </div>
 
@@ -3213,7 +3476,39 @@
             </div>
           </div>
 
-          ${m && m.status === 'done' && m.winner ? `
+          ${cat.kumiteFormat === 'team' ? (() => {
+            const bouts = ensureTeamMatchData(cat, m);
+            const to = computeTeamOutcome(cat, m);
+            const activeIdx = m.activeTeamBoutIdx;
+            const tiles = bouts.map((b, i) => {
+              const isAct = i === activeIdx;
+              const cls = b.winner === 'aka'
+                ? 'bg-red-600 text-white border-red-700'
+                : (b.winner === 'ao' ? 'bg-blue-600 text-white border-blue-700' : 'bg-white text-slate-700 border-slate-300 hover:border-amber-400');
+              const ring = isAct ? ' ring-2 ring-amber-400 shadow-md scale-[1.02]' : '';
+              return `<button type="button" onclick="selectTeamBout(${i})" class="p-2 rounded-xl border-2 text-center transition ${cls}${ring}">
+                <div class="text-[10px] font-black uppercase opacity-85">Lượt ${i + 1}</div>
+                <div class="mono text-sm font-black">${b.winner ? `${b.aoScore}-${b.akaScore}` : (isAct ? 'Đang đấu' : '—')}</div>
+              </button>`;
+            }).join('');
+            const extraBtn = (m.extraBout || to.needsExtraBout) ? `<button type="button" onclick="selectTeamBout(${bouts.length})" class="p-2 rounded-xl border-2 text-center transition ${m.extraBout?.winner==='aka'?'bg-red-600 text-white border-red-700':m.extraBout?.winner==='ao'?'bg-blue-600 text-white border-blue-700':'bg-amber-100 text-amber-900 border-amber-400'} ${activeIdx===bouts.length?'ring-2 ring-amber-500 shadow-md':''}"><div class="text-[10px] font-black uppercase">Lượt phụ</div><div class="mono text-sm font-black">${m.extraBout?.winner?`${m.extraBout.aoScore}-${m.extraBout.akaScore}`:'Đấu'}</div></button>` : '';
+            return `
+              <div class="bg-slate-900 text-white rounded-3xl p-4 border border-amber-400/50 shadow-lg space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-[11px] font-black">ĐĐ · ${bouts.length} VĐV</span>
+                    <span class="text-xs font-extrabold text-slate-200">Lượt thắng: <span class="text-blue-400">AO ${to.aoWins}</span> - <span class="text-red-400">${to.akaWins} AKA</span> · Tổng điểm: <span class="text-blue-300">${to.aoPoints}</span> - <span class="text-red-300">${to.akaPoints}</span></span>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <button type="button" onclick="triggerKumiteDecision('KẾT THÚC LƯỢT ${activeIdx===bouts.length?'PHỤ':(activeIdx+1)}')" class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black transition">Chốt lượt ${activeIdx===bouts.length?'phụ':(activeIdx+1)}</button>
+                    ${to.winner ? `<button type="button" onclick="openTeamWinnerModal(getActiveCategory(), getActiveMatch(), computeTeamOutcome(getActiveCategory(), getActiveMatch()))" class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-black transition">🏆 Xác nhận đội thắng</button>` : ''}
+                  </div>
+                </div>
+                <div class="grid gap-2" style="grid-template-columns:repeat(${bouts.length + ((m.extraBout || to.needsExtraBout) ? 1 : 0)},minmax(0,1fr))">${tiles}${extraBtn}</div>
+                ${to.needsExtraBout ? `<div class="text-xs font-bold text-amber-300 text-center">⚠️ ${esc(to.reason)}</div>` : ''}
+              </div>`;
+          })() : ''}
+                    ${m && m.status === 'done' && m.winner ? `
             <div class="px-4 py-2.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center justify-between gap-2">
               <span>✓ Đã lưu kết quả: <strong>${esc((m.winner === 'aka' ? m.aka : m.ao)?.name || m.winner.toUpperCase())}</strong> thắng (${esc(m.winMethod || 'KATA')})</span>
               <span class="text-[11px] text-emerald-700">Tự động lưu trên trình duyệt</span>
@@ -3418,6 +3713,7 @@
                       <span class="w-2 h-2 rounded-full shrink-0 ${active ? 'bg-white' : (isKata ? 'bg-red-500' : 'bg-blue-500')}"></span>
                       <span class="font-black leading-none">${orderNum}</span>
                       <span class="w-px h-3.5 ${divCls}"></span>
+                      ${c.discipline !== 'kata' && c.kumiteFormat === 'team' ? '<span class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">ĐĐ</span>' : ''}
                       <span>${esc(c.name)}</span>
                       <span class="opacity-80">(${done}/${c.matches.length})</span>
                     </button>`;
@@ -3439,6 +3735,11 @@
                 <button type="button" onclick="toggleCategoryDiscipline('${cat.id}')" title="Nhấp để chuyển giữa KUMITE và KATA (không hiện khi xuất file)" class="px-5 py-1.5 rounded-full text-xs font-black tracking-wider text-white shadow-sm transition cursor-pointer ${cat.discipline === 'kata' ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-700 hover:bg-blue-800'}">
                   ${cat.discipline === 'kata' ? 'KATA' : 'KUMITE'}
                 </button>
+                ${cat.discipline !== 'kata' ? `
+                  <button type="button" onclick="toggleKumiteFormat('${cat.id}')" title="Nhấp để chuyển giữa Cá nhân (CN) và Đồng đội (ĐĐ)" class="px-3.5 py-1.5 rounded-full text-xs font-black tracking-wider shadow-sm transition cursor-pointer ${cat.kumiteFormat === 'team' ? 'bg-amber-400 hover:bg-amber-500 text-slate-950 ring-2 ring-amber-200' : 'bg-slate-200 hover:bg-slate-300 text-slate-700'}">
+                    ${cat.kumiteFormat === 'team' ? 'ĐĐ' : 'CN'}
+                  </button>
+                ` : ''}
                 <span class="px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-xs font-extrabold">${esc(cat.scheduleDay || 'Ngày 1')} · Tatami ${cat.defaultTatami || 1}</span>
               </div>
               <span class="text-[11px] font-semibold text-slate-400">Nút chuyển chế độ không xuất hiện trong ảnh/PDF</span>

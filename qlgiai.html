@@ -3219,7 +3219,7 @@
               <div class="flex items-center gap-2 text-xs font-bold text-amber-400">
                 <span>TATAMI ${m.tatami}</span>
                 <span class="text-slate-600">|</span>
-                <span class="text-slate-300">WKF 2026: ${autoWinner ? `Ưu thế ${autoWinner.side?.toUpperCase()} (${autoWinner.reason})` : 'Đang hòa (cần HANTEI)'}</span>
+                <span class="text-slate-300">WKF 2026: ${autoWinner ? `Ưu thế ${autoWinner.side?.toUpperCase()} (${autoWinner.reason})` : (cat.kumiteFormat === 'team' && m.activeTeamBoutIdx < (m.teamBouts?.length || cat.teamSize || 5) ? `Lượt ${(m.activeTeamBoutIdx||0)+1}/${cat.teamSize||5}: Đang hòa (Đ.12.5 — không HANTEI)` : 'Đang hòa (cần HANTEI)')}</span>
               </div>
               <div class="flex flex-wrap gap-1.5">
                 <button onclick="setTimerDuration(60)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold ${state.timer.durationSec===60?'ring-2 ring-emerald-400':''}">1:00</button>
@@ -3254,6 +3254,27 @@
                 <button onclick="navigate('sigma')" class="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold flex items-center justify-center gap-1"><i data-lucide="git-branch" class="w-3.5 h-3.5"></i> Sigma</button>
               </div>
             </div>
+            ${cat.kumiteFormat === 'team' ? (() => {
+              const bouts = ensureTeamMatchData(cat, m);
+              const to = computeTeamOutcome(cat, m);
+              const act = m.activeTeamBoutIdx;
+              const miniTiles = bouts.map((b, i) => {
+                const isA = i === act;
+                const cls = b.winner === 'aka' ? 'bg-red-600 border-red-400 text-white' : (b.winner === 'ao' ? 'bg-blue-600 border-blue-400 text-white' : (b.winner === 'draw' ? 'bg-slate-600 border-slate-400 text-white' : 'bg-slate-800 border-slate-700 text-slate-300'));
+                const ring = isA ? ' ring-2 ring-amber-400' : '';
+                const label = b.winner === 'draw' ? `HÒA ${b.aoScore}-${b.akaScore}` : (b.winner ? `${b.aoScore}-${b.akaScore}` : (isA ? 'ĐANG ĐẤU' : '—'));
+                return `<button type="button" onclick="selectTeamBout(${i})" class="px-2 py-1.5 rounded-xl border text-center transition ${cls}${ring}"><div class="text-[9px] font-black opacity-85">L${i+1}</div><div class="mono text-[11px] font-black leading-tight">${label}</div></button>`;
+              }).join('');
+              const extraMini = (m.extraBout || to.needsExtraBout) ? `<button type="button" onclick="selectTeamBout(${bouts.length})" class="px-2 py-1.5 rounded-xl border text-center transition ${m.extraBout?.winner==='aka'?'bg-red-600 border-red-400 text-white':m.extraBout?.winner==='ao'?'bg-blue-600 border-blue-400 text-white':'bg-amber-500/20 border-amber-400 text-amber-300'} ${act===bouts.length?'ring-2 ring-amber-300':''}"><div class="text-[9px] font-black">PHỤ</div><div class="mono text-[11px] font-black leading-tight">${m.extraBout?.winner?`${m.extraBout.aoScore}-${m.extraBout.akaScore}`:'ĐẤU'}</div></button>` : '';
+              return `
+                <div class="lg:col-span-12 pt-3 border-t border-slate-800 flex flex-wrap items-center gap-2">
+                  <div class="text-[11px] font-black text-amber-400 whitespace-nowrap mr-1">
+                    AO <span class="text-blue-400">${to.aoWins}</span>-<span class="text-red-400">${to.akaWins}</span> AKA
+                    <span class="text-slate-400 font-bold ml-1">(${to.aoPoints}-${to.akaPoints}đ)</span>
+                  </div>
+                  <div class="flex-1 grid gap-1.5 min-w-[240px]" style="grid-template-columns:repeat(${bouts.length + ((m.extraBout || to.needsExtraBout) ? 1 : 0)},minmax(0,1fr))">${miniTiles}${extraMini}</div>
+                </div>`;
+            })() : ''}
           </div>
         </div>`;
     }

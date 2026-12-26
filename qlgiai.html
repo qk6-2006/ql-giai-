@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+ <!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
@@ -792,7 +792,7 @@
           }
         }
         catResults.push({
-          catName: cat.name,
+          catName: cat.discipline !== 'kata' && cat.kumiteFormat === 'team' ? `[ĐĐ ${cat.teamSize||5}VĐV] ${cat.name}` : cat.name,
           tatami: cat.defaultTatami,
           gold, silver, bronzes
         });
@@ -2012,6 +2012,7 @@
           m.akaScore = 0; m.aoScore = 0; m.akaIppon = 0; m.aoIppon = 0; m.akaWaza = 0; m.aoWaza = 0;
           m.akaSenshu = false; m.aoSenshu = false; m.akaPenalties = []; m.aoPenalties = [];
           state.timer.remainingMs = (cat.defaultDurationSec || state.timer.durationSec || 120) * 1000;
+          state.timer.buzzed15 = false; state.timer.buzzed0 = false;
           state.kumiteFlashSide = null; state.kumiteFlashReason = '';
           saveStateToStorage();
           render();
@@ -2078,6 +2079,7 @@
             <div class="text-[11px] font-bold uppercase tracking-widest text-amber-400">${esc(titleText || 'Hết giờ — Hòa điểm')}</div>
             <h3 class="text-xl font-black mt-1">${isDoubleDQ ? esc(autoResult.reason) : 'Phán quyết bằng cờ (HANTEI)'}</h3>
             <div class="text-sm text-slate-300 mt-1 mono font-bold">AO ${m.aoScore} - ${m.akaScore} AKA · Ippon: ${m.aoIppon}-${m.akaIppon} · Waza-ari: ${m.aoWaza}-${m.akaWaza}</div>
+            ${(() => { const cc = getActiveCategory(); if (!cc || cc.kumiteFormat !== 'team') return ''; const isEx = m.activeTeamBoutIdx === (m.teamBouts?.length || 5); return `<div class="mt-1 inline-flex px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">${isEx ? 'LƯỢT PHỤ QUYẾT ĐỊNH (Đ.12.5.3)' : `LƯỢT ${m.activeTeamBoutIdx + 1}/${cc.teamSize || 5} — ĐỒNG ĐỘI`}</div>`; })()}
           </div>
           <div class="p-6 space-y-4">
             ${isDoubleDQ ? '' : `
@@ -2122,34 +2124,28 @@
         return;
       }
       const side = akaVotes > aoVotes ? 'aka' : 'ao';
-      m.hanteiFlags = [...flags];
-      stopTimer();
-      state.kumiteFlashSide = null;
-      state.kumiteFlashReason = '';
+      const reason = `HANTEI Cờ (${Math.max(akaVotes, aoVotes)}-${Math.min(akaVotes, aoVotes)})`;
+      if (cat.kumiteFormat === 'team') {
+        ensureTeamMatchData(cat, m);
+        const isExtra = m.activeTeamBoutIdx === m.teamBouts.length;
+        const boutObj = isExtra ? (m.extraBout || (m.extraBout = makeEmptyTeamBout(m.teamBouts.length))) : m.teamBouts[m.activeTeamBoutIdx];
+        if (boutObj) boutObj.hanteiFlags = [...flags];
+      } else {
+        m.hanteiFlags = [...flags];
+      }
       state.hanteiFlags = null;
-      advanceWinnerInBracket(cat, m, side, `HANTEI Cờ (${Math.max(akaVotes, aoVotes)}-${Math.min(akaVotes, aoVotes)})`);
-      saveStateToStorage();
-      closeModal();
-      const wName = (side === 'aka' ? m.aka : m.ao)?.name || side.toUpperCase();
-      showToast(`Đã lưu kết quả HANTEI cờ (${Math.max(akaVotes, aoVotes)}-${Math.min(akaVotes, aoVotes)}): ${wName} thắng!`, 'success');
-      render();
-      broadcastLiveDisplay();
+      saveKumiteResultFromOverlay(side, reason);
     }
 
     function resolveHantei(side) {
       const cat = getActiveCategory();
       const m = getActiveMatch();
       if (!cat || !m) return;
-      stopTimer();
-      state.kumiteFlashSide = null;
-      state.kumiteFlashReason = '';
-      advanceWinnerInBracket(cat, m, side, 'HANTEI (WKF 12.2.4)');
-      saveStateToStorage();
-      closeModal();
-      const wName = (side === 'aka' ? m.aka : m.ao)?.name || side.toUpperCase();
-      showToast(`Đã lưu HANTEI: ${wName} thắng và đẩy vào vòng tiếp theo!`, 'success');
-      render();
-      broadcastLiveDisplay();
+      state.hanteiFlags = null;
+      const reason = (cat.kumiteFormat === 'team')
+        ? (m.activeTeamBoutIdx === (m.teamBouts?.length || 5) ? 'HANTEI Lượt phụ (Đ.12.5.3)' : 'HANTEI (Đ.12.5)')
+        : 'HANTEI (WKF 12.2.4)';
+      saveKumiteResultFromOverlay(side, reason);
     }
 
     function openEditTimerModal() {
@@ -2361,8 +2357,8 @@
       }
       stopTimer();
       state.timer.remainingMs = (cat.defaultDurationSec || state.timer.durationSec || 120) * 1000;
-      state.timer.warn15Played = false;
-      state.timer.warn0Played = false;
+      state.timer.buzzed15 = false;
+      state.timer.buzzed0 = false;
       state.kumiteFlashSide = null;
       state.kumiteFlashReason = '';
       saveStateToStorage();
@@ -2417,6 +2413,15 @@
       if (outcome) {
         m.akaScore = outcome.akaWins;
         m.aoScore = outcome.aoWins;
+        m.teamSummary = {
+          teamSize: outcome.size,
+          akaWins: outcome.akaWins,
+          aoWins: outcome.aoWins,
+          akaPoints: outcome.akaPoints,
+          aoPoints: outcome.aoPoints,
+          earlyClinch: !!outcome.earlyClinch,
+          hasExtraBout: !!(outcome.extraBout && outcome.extraBout.winner)
+        };
       }
       state.kumiteFlashSide = null;
       state.kumiteFlashReason = '';
@@ -3048,7 +3053,7 @@
               <div class="md:col-span-4">
                 <label class="block text-[10px] font-bold uppercase text-blue-300 mb-1">Nội dung KUMITE (${kumiteCats.length} nội dung)</label>
                 <select id="sel-kmt-cat" class="w-full px-3 py-2 rounded-xl bg-slate-800 border border-blue-500/50 text-sm font-bold text-white">
-                  ${kumiteCats.map((c, idx) => `<option value="${c.id}" ${c.id===cat.id?'selected':''}>${esc(c.scheduleDay || 'Ngày 1')} · #${c.scheduleOrder || (idx + 1)} · ${esc(c.name)} (${c.matches.filter(x=>x.status==='done').length}/${c.matches.length})</option>`).join('')}
+                  ${kumiteCats.map((c, idx) => `<option value="${c.id}" ${c.id===cat.id?'selected':''}>[${c.kumiteFormat==='team' ? `ĐĐ ${c.teamSize||5}VĐV` : 'CN'}] ${esc(c.scheduleDay || 'Ngày 1')} · #${c.scheduleOrder || (idx + 1)} · ${esc(c.name)} (${c.matches.filter(x=>x.status==='done').length}/${c.matches.length})</option>`).join('')}
                 </select>
               </div>
               <div class="md:col-span-5">
@@ -3518,7 +3523,7 @@
                       <span class="w-2 h-2 rounded-full shrink-0 ${active ? 'bg-white' : (isKata ? 'bg-red-500' : 'bg-blue-500')}"></span>
                       <span class="font-black leading-none">${orderNum}</span>
                       <span class="w-px h-3.5 ${divCls}"></span>
-                      ${c.discipline !== 'kata' && c.kumiteFormat === 'team' ? '<span class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">ĐĐ</span>' : ''}
+                      ${c.discipline !== 'kata' ? (c.kumiteFormat === 'team' ? '<span class="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-black">ĐĐ</span>' : '<span class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-black">CN</span>') : ''}
                       <span>${esc(c.name)}</span>
                       <span class="opacity-80">(${done}/${c.matches.length})</span>
                     </button>`;
@@ -4123,6 +4128,17 @@
       m.akaIppon = 0; m.akaWaza = 0;
       m.aoIppon = 0; m.aoWaza = 0;
       m.akaPenalties = []; m.aoPenalties = [];
+      const curCat = getActiveCategory();
+      if (curCat && curCat.kumiteFormat === 'team') {
+        ensureTeamMatchData(curCat, m);
+        const isExtra = m.activeTeamBoutIdx === m.teamBouts.length;
+        if (isExtra) {
+          m.extraBout = makeEmptyTeamBout(m.teamBouts.length);
+        } else {
+          m.teamBouts[m.activeTeamBoutIdx] = makeEmptyTeamBout(m.activeTeamBoutIdx);
+        }
+        saveStateToStorage();
+      }
       stopTimer();
       state.timer.remainingMs = state.timer.durationSec * 1000;
       state.timer.buzzed15 = false;

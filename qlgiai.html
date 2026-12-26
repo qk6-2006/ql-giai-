@@ -1,4 +1,4 @@
- <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
@@ -1182,9 +1182,9 @@
                     const to=p.teamOutcome||{akaWins:0,aoWins:0,akaPoints:0,aoPoints:0};
                     const tiles=p.teamBouts.map((b,i)=>{
                       const act=i===p.activeTeamBoutIdx;
-                      const bg=b.winner==='aka'?'bg-red-600 border-red-400':b.winner==='ao'?'bg-blue-600 border-blue-400':'bg-slate-800/90 border-slate-600 text-slate-300';
+                      const bg=b.winner==='aka'?'bg-red-600 border-red-400':b.winner==='ao'?'bg-blue-600 border-blue-400':b.winner==='draw'?'bg-slate-600 border-slate-400 text-white':'bg-slate-800/90 border-slate-600 text-slate-300';
                       const ring=act?' ring-2 ring-yellow-300':'';
-                      return '<div class="px-2 py-1.5 rounded-xl border text-center '+bg+ring+'"><div class="text-[10px] font-bold opacity-85">L'+(i+1)+'</div><div class="mono text-xs font-black">'+(b.winner?(b.aoScore+'-'+b.akaScore):(act?'ĐANG ĐẤU':'—'))+'</div></div>';
+                      return '<div class="px-2 py-1.5 rounded-xl border text-center '+bg+ring+'"><div class="text-[10px] font-bold opacity-85">L'+(i+1)+'</div><div class="mono text-xs font-black">'+(b.winner==='draw'?('HÒA '+b.aoScore+'-'+b.akaScore):(b.winner?(b.aoScore+'-'+b.akaScore):(act?'ĐANG ĐẤU':'—')))+'</div></div>';
                     }).join('');
                     const extraHtml=p.teamExtraBout?'<div class="px-2 py-1.5 rounded-xl border text-center '+(p.teamExtraBout.winner==='aka'?'bg-red-600 border-red-400':p.teamExtraBout.winner==='ao'?'bg-blue-600 border-blue-400':'bg-amber-600 border-amber-300')+'"><div class="text-[10px] font-bold">PHỤ</div><div class="mono text-xs font-black">'+(p.teamExtraBout.winner?(p.teamExtraBout.aoScore+'-'+p.teamExtraBout.akaScore):'…')+'</div></div>':'';
                     return '<div class="bg-slate-950/75 border border-slate-700 rounded-2xl p-2 flex items-center gap-2"><div class="text-[11px] font-black text-amber-300 whitespace-nowrap px-1.5">ĐĐ '+p.teamSize+'VĐV<div class="text-[10px] text-slate-300 font-bold">AO '+to.aoWins+'-'+to.akaWins+' AKA ('+to.aoPoints+'-'+to.akaPoints+'đ)</div></div><div class="flex-1 grid gap-1.5" style="grid-template-columns:repeat('+(p.teamBouts.length+(p.teamExtraBout?1:0))+',minmax(0,1fr))">'+tiles+extraHtml+'</div></div>';
@@ -1943,6 +1943,30 @@
 
       if (!autoResult || !autoResult.side) {
         const isDoubleDQ = autoResult && !autoResult.side;
+        const isTeamRegularBout = (cat.kumiteFormat === 'team' && m.activeTeamBoutIdx < (m.teamBouts?.length || cat.teamSize || 5));
+        if (isTeamRegularBout && !isDoubleDQ) {
+          const teamSize = Number(cat.teamSize) === 3 ? 3 : 5;
+          const boutNo = (m.activeTeamBoutIdx || 0) + 1;
+          root.innerHTML = `
+            <div class="bg-white rounded-3xl max-w-lg w-full shadow-2xl overflow-hidden border border-amber-300">
+              <div class="px-6 py-4 bg-slate-900 text-white text-center">
+                <div class="inline-flex px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black mb-1">LƯỢT ${boutNo}/${teamSize} — ĐỒNG ĐỘI</div>
+                <h3 class="text-xl font-black mt-0.5">HÒA — KHÔNG DÙNG HANTEI</h3>
+                <div class="text-sm text-slate-300 mt-1 mono font-bold">AO ${m.aoScore} - ${m.akaScore} AKA · Ippon: ${m.aoIppon}-${m.akaIppon} · Waza-ari: ${m.aoWaza}-${m.akaWaza}</div>
+              </div>
+              <div class="p-6 space-y-4">
+                <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed">
+                  Theo <strong>WKF 2026 (Điều 12.5)</strong>, các lượt đấu thường trong nội dung <strong>Đồng đội (ĐĐ)</strong> nếu bằng điểm, không <em>Senshu</em>, bằng <em>Ippon/Waza-ari</em> thì ghi nhận <strong>HÒA</strong> (không bỏ phiếu cờ HANTEI). HANTEI chỉ dùng cho <strong>Lượt phụ quyết định</strong> nếu cả trận hòa lượt thắng lẫn tổng điểm.
+                </div>
+                <button type="button" onclick="saveKumiteResultFromOverlay('draw','Hòa lượt (Đ.12.5)')" class="w-full py-3.5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-sm shadow transition">Lưu kết quả HÒA &amp; Sang lượt tiếp</button>
+                <div class="grid grid-cols-2 gap-3">
+                  <button type="button" onclick="closeModal(); resetCurrentMatchScore();" class="py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-black text-xs transition">Đấu lại lượt này</button>
+                  <button type="button" onclick="closeModal()" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition">Đóng để chỉnh điểm</button>
+                </div>
+              </div>
+            </div>`;
+          return;
+        }
         const akaName = m.aka?.name || 'AKA';
         const aoName = m.ao?.name || 'AO';
         if (!Array.isArray(state.hanteiFlags) || state.hanteiFlags.length !== 5) {
@@ -2023,7 +2047,7 @@
         const nextIdx = m.teamBouts.findIndex(b => !b.winner);
         if (nextIdx >= 0) {
           selectTeamBout(nextIdx);
-          showToast(`Đã lưu Lượt ${isExtra ? 'phụ' : (boutObj.index + 1)} (${side.toUpperCase()} thắng). Chuyển sang Lượt ${nextIdx + 1}!`, 'success');
+          showToast(`Đã lưu Lượt ${isExtra ? 'phụ' : (boutObj.index + 1)} (${side === 'draw' ? 'HÒA' : side.toUpperCase() + ' thắng'}). Chuyển sang Lượt ${nextIdx + 1}!`, 'success');
         } else {
           saveStateToStorage();
           render();
@@ -2288,22 +2312,24 @@
       const bouts = ensureTeamMatchData(cat, m);
       const size = bouts.length;
       const neededToClinch = Math.floor(size / 2) + 1;
-      let akaWins = 0, aoWins = 0, akaPoints = 0, aoPoints = 0, played = 0;
+      let akaWins = 0, aoWins = 0, draws = 0, akaPoints = 0, aoPoints = 0, played = 0;
       bouts.forEach(b => {
         if (b.winner) {
           played++;
           if (b.winner === 'aka') akaWins++;
           else if (b.winner === 'ao') aoWins++;
+          else if (b.winner === 'draw') draws++;
           akaPoints += Number(b.akaScore || 0);
           aoPoints += Number(b.aoScore || 0);
         }
       });
-      const base = { size, neededToClinch, played, akaWins, aoWins, akaPoints, aoPoints, extraBout: m.extraBout || null, winner: null, reason: '', earlyClinch: false, needsExtraBout: false };
-      if (akaWins >= neededToClinch) {
-        return { ...base, winner: 'aka', earlyClinch: played < size, reason: `Thắng đồng đội ${akaWins}-${aoWins} lượt (${akaPoints}-${aoPoints}đ · Đ.12.5)` };
+      const remaining = Math.max(0, size - played);
+      const base = { size, neededToClinch, played, draws, akaWins, aoWins, akaPoints, aoPoints, extraBout: m.extraBout || null, winner: null, reason: '', earlyClinch: false, needsExtraBout: false };
+      if (akaWins > aoWins + remaining) {
+        return { ...base, winner: 'aka', earlyClinch: remaining > 0, reason: `Thắng đồng đội ${akaWins}-${aoWins}${draws ? ` (${draws} hòa)` : ''} (${akaPoints}-${aoPoints}đ · Đ.12.5)` };
       }
-      if (aoWins >= neededToClinch) {
-        return { ...base, winner: 'ao', earlyClinch: played < size, reason: `Thắng đồng đội ${aoWins}-${akaWins} lượt (${aoPoints}-${akaPoints}đ · Đ.12.5)` };
+      if (aoWins > akaWins + remaining) {
+        return { ...base, winner: 'ao', earlyClinch: remaining > 0, reason: `Thắng đồng đội ${aoWins}-${akaWins}${draws ? ` (${draws} hòa)` : ''} (${aoPoints}-${akaPoints}đ · Đ.12.5)` };
       }
       if (played >= size) {
         if (akaWins !== aoWins) {
@@ -2376,9 +2402,9 @@
       const ringCls = isAka ? 'border-red-400' : 'border-blue-400';
       const safeReason = esc(outcome.reason).replace(/'/g, '');
       const boutTiles = (m.teamBouts || []).map((b, i) => `
-        <div class="p-2 rounded-xl text-center text-white font-black text-xs ${b.winner === 'aka' ? 'bg-red-600' : b.winner === 'ao' ? 'bg-blue-600' : 'bg-slate-700 text-slate-300'}">
+        <div class="p-2 rounded-xl text-center text-white font-black text-xs ${b.winner === 'aka' ? 'bg-red-600' : b.winner === 'ao' ? 'bg-blue-600' : b.winner === 'draw' ? 'bg-slate-500 text-white' : 'bg-slate-700 text-slate-300'}">
           <div class="text-[10px] opacity-80">Lượt ${i + 1}</div>
-          <div>${b.winner ? `${b.aoScore}-${b.akaScore}` : '—'}</div>
+          <div>${b.winner === 'draw' ? `HÒA ${b.aoScore}-${b.akaScore}` : (b.winner ? `${b.aoScore}-${b.akaScore}` : '—')}</div>
         </div>
       `).join('');
 
@@ -3294,11 +3320,11 @@
               const isAct = i === activeIdx;
               const cls = b.winner === 'aka'
                 ? 'bg-red-600 text-white border-red-700'
-                : (b.winner === 'ao' ? 'bg-blue-600 text-white border-blue-700' : 'bg-white text-slate-700 border-slate-300 hover:border-amber-400');
+                : (b.winner === 'ao' ? 'bg-blue-600 text-white border-blue-700' : (b.winner === 'draw' ? 'bg-slate-500 text-white border-slate-400' : 'bg-white text-slate-700 border-slate-300 hover:border-amber-400'));
               const ring = isAct ? ' ring-2 ring-amber-400 shadow-md scale-[1.02]' : '';
               return `<button type="button" onclick="selectTeamBout(${i})" class="p-2 rounded-xl border-2 text-center transition ${cls}${ring}">
                 <div class="text-[10px] font-black uppercase opacity-85">Lượt ${i + 1}</div>
-                <div class="mono text-sm font-black">${b.winner ? `${b.aoScore}-${b.akaScore}` : (isAct ? 'Đang đấu' : '—')}</div>
+                <div class="mono text-sm font-black">${b.winner === 'draw' ? `HÒA ${b.aoScore}-${b.akaScore}` : (b.winner ? `${b.aoScore}-${b.akaScore}` : (isAct ? 'Đang đấu' : '—'))}</div>
               </button>`;
             }).join('');
             const extraBtn = (m.extraBout || to.needsExtraBout) ? `<button type="button" onclick="selectTeamBout(${bouts.length})" class="p-2 rounded-xl border-2 text-center transition ${m.extraBout?.winner==='aka'?'bg-red-600 text-white border-red-700':m.extraBout?.winner==='ao'?'bg-blue-600 text-white border-blue-700':'bg-amber-100 text-amber-900 border-amber-400'} ${activeIdx===bouts.length?'ring-2 ring-amber-500 shadow-md':''}"><div class="text-[10px] font-black uppercase">Lượt phụ</div><div class="mono text-sm font-black">${m.extraBout?.winner?`${m.extraBout.aoScore}-${m.extraBout.akaScore}`:'Đấu'}</div></button>` : '';
